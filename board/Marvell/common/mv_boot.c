@@ -141,15 +141,17 @@ __weak const char * get_mmc_boot_dev(void)
 }
 
 static unsigned char load_op;
-static void load_image_head(struct andr_img_hdr *ahdr,
+static int load_image_head(struct andr_img_hdr *ahdr,
 		unsigned long base_emmc_addr)
 {
 	char cmd[128];
 
+	/* Select the medium separately: never read the previous device on failure. */
+	if (run_command(CONFIG_MMC_BOOT_DEV, 0))
+		return 1;
 	/* copy boot image and uImage header to parse */
-	sprintf(cmd, "%s; mmc read %p %lx 0x9", CONFIG_MMC_BOOT_DEV,
-		ahdr, base_emmc_addr / 512);
-	run_command(cmd, 0);
+	sprintf(cmd, "mmc read %p %lx 0x9", ahdr, base_emmc_addr / 512);
+	return run_command(cmd, 0);
 }
 
 #ifdef CONFIG_OF_LIBFDT
@@ -223,7 +225,8 @@ void image_flash_notify(unsigned long load_addr)
 
 		/* Load DTB */
 		dtb_load_addr = load_addr;
-		load_image_head(ahdr, base_emmc_addr);
+		if (load_image_head(ahdr, base_emmc_addr))
+			return;
 		dtb_emmc_addr = dtb_emmc_lookup(ahdr, base_emmc_addr) / 512;
 
 		printf("write dtb to mmc 0x%lx\n", dtb_emmc_addr);
@@ -262,7 +265,22 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 	 * negative impact of a little boot time.
 	 */
 	base_emmc_addr = recovery_flag ? RECOVERYIMG_EMMC_ADDR : BOOTIMG_EMMC_ADDR;
-	load_image_head(ahdr, base_emmc_addr);
+#ifdef CONFIG_BR2_SD_BOOT
+	/* A raw eMMC user-area clone retains the BR2 partition offsets. */
+	printf("BR2 SD boot: MMC1, image LBA 0x%lx\n", base_emmc_addr / 512);
+	load_op &= ~(MV_KERNEL_LOADED | MV_RAMDISK_LOADED | MV_DTB_LOADED);
+#endif
+	if (load_image_head(ahdr, base_emmc_addr)) {
+		puts("Boot image header read failed\n");
+		return 1;
+	}
+#ifdef CONFIG_BR2_SD_BOOT
+	if (memcmp(ANDR_BOOT_MAGIC, ahdr->magic, ANDR_BOOT_MAGIC_SIZE) ||
+	    (ahdr->page_size != 2048 && ahdr->page_size != 4096)) {
+		puts("BR2 SD boot: invalid Android image header\n");
+		return 1;
+	}
+#endif
 
 	if (!memcmp(ANDR_BOOT_MAGIC, ahdr->magic, ANDR_BOOT_MAGIC_SIZE)) {
 		printf("This is Android %s image\n",
@@ -284,7 +302,10 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 		printf("Load kernel to 0x%lx\n", kernel_load_addr);
 		sprintf(cmd, "mmc read %lx %lx %x", kernel_load_addr,
 			base_emmc_addr / 512 + kernel_offset, kernel_size);
-		run_command(cmd, 0);
+		if (run_command(cmd, 0)) {
+			puts("Kernel read failed\n");
+			return 1;
+		}
 #ifdef CONFIG_RSA
 			#define SUFFIX_LEN 128
 			extern int decode_hash_with_image(unsigned char *hash_128byte);
@@ -336,7 +357,10 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 		printf("Load ramdisk to 0x%lx\n", ramdisk_load_addr);
 		sprintf(cmd, "mmc read %lx %lx %x", ramdisk_load_addr,
 			base_emmc_addr / 512 + ramdisk_offset, ramdisk_size);
-		run_command(cmd, 0);
+		if (run_command(cmd, 0)) {
+			puts("Ramdisk read failed\n");
+			return 1;
+		}
 
 #ifdef CONFIG_RSA
 			#define SUFFIX_LEN 128
@@ -401,7 +425,10 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 		printf("Load dtb to 0x%lx\n", dtb_load_addr);
 		sprintf(cmd, "mmc read %lx %lx %x", dtb_load_addr,
 			dtb_emmc_addr / 512, DTB_SIZE / 512);
-		run_command(cmd, 0);
+		if (run_command(cmd, 0)) {
+			puts("DTB read failed\n");
+			return 1;
+		}
 	}
 
 	devtree = (struct fdt_header *)dtb_load_addr;
@@ -435,7 +462,8 @@ int do_dtb(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 		dtb_load_addr = DTB_LOADADDR;
 		base_emmc_addr = recovery_flag ?
 			RECOVERYIMG_EMMC_ADDR : BOOTIMG_EMMC_ADDR;
-		load_image_head(ahdr, base_emmc_addr);
+		if (load_image_head(ahdr, base_emmc_addr))
+			return 1;
 		dtb_emmc_addr = dtb_emmc_lookup(ahdr, base_emmc_addr) / 512;
 		printf("Load dtb to 0x%lx\n", dtb_load_addr);
 		sprintf(cmd, "mmc read %lx %lx %x", dtb_load_addr,
