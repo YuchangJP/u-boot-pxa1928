@@ -1926,12 +1926,20 @@ int board_mmc_init(bd_t *bd)
 
 int get_mmc_env_dev(void)
 {
+#ifdef CONFIG_BR2_SD_BOOT
+	return 1; /* Environment on the cloned SD user area */
+#else
 	return 0;
+#endif
 }
 
 const char * get_mmc_boot_dev(void)
 {
+#ifdef CONFIG_BR2_SD_BOOT
+	return "mmc dev 1"; /* SD has no eMMC hardware partitions */
+#else
 	return "mmc dev 0 0";
+#endif
 }
 
 /*******************************************************************************
