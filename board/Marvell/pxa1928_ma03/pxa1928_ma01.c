@@ -1674,7 +1674,7 @@ int misc_init_r(void)
 	udelay(10);
 	rtc_mode = *(unsigned int *)(RTC_BRN0);
 
-#if 0
+#if defined(CONFIG_A02SD)
 	/* adb reboot product */
 	if (rtc_mode == PD_MAGIC_NUM) {
 		*(volatile unsigned int *)(RTC_BRN0) = 0;
