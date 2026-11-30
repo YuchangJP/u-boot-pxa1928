@@ -17,8 +17,10 @@
 #define VX5B1D_I2C_SLAVE	0x64
 #define VX5B1D_RESET_PIN	121
 
+#ifndef CONFIG_A02SD
 static int power_type = 0;
 static int spi_g = 0;
+#endif /* !CONFIG_A02SD */
 
 /*******************************************************************************
  * VX5B1D Initialization Sequence
@@ -82,6 +84,7 @@ static const uint32_t vx5b1d_reg_table[] =
 0x154, 0x80000000,
 };
 
+#ifndef CONFIG_A02SD
 static const uint32_t vx5b1d_reg_table_p[] =
 {//noise
 0x700, 0x34900040,
@@ -244,6 +247,7 @@ static const uint32_t vx5b1d_reg_table_p_micom[] =
 0x154 , 0x80000000 ,
 };
 
+#endif /* !CONFIG_A02SD */
 static int vx5b1d_reg_read16(uint16_t addr, uint16_t *data)
 {
 	int ret;
@@ -346,6 +350,7 @@ cleanup:
 	return ret;
 }
 
+#ifndef CONFIG_A02SD
 static int vx5b1d_spi_write(uint16_t addr ,uint8_t data)
 {
 	vx5b1d_reg_write32(0x44, 0xF); //16bit
@@ -361,6 +366,8 @@ static int vx5b1d_spi_write(uint16_t addr ,uint8_t data)
 	vx5b1d_reg_write32(0x40, 0x1); //tx start
 	udelay(10);
 }
+
+#endif /* !CONFIG_A02SD */
 
 /*******************************************************************************
  *
@@ -381,6 +388,45 @@ void vx5b1d_reset(void)
  * Initialization
  *
  ******************************************************************************/
+#ifdef CONFIG_A02SD
+int vx5b1d_init(int landscape, int power, int spi, int micom)
+{
+	int i;
+	uint32_t ready;
+
+	(void)landscape;
+	(void)power;
+	(void)spi;
+	(void)micom;
+
+	/* The 2016 stock image ignores all arguments: it always uses
+	 * vx5b1d_reg_table and has no SPI/micom variants. */
+	i2c_set_bus_num(VX5B1D_I2C_BUS);
+
+	ready = 0;
+	while (!ready) {
+		mdelay(1);
+		if (0 != vx5b1d_reg_read32(0x200, &ready)) {
+			printf(TAG ": i2c read error !!\n");
+			return -1;
+		}
+	}
+
+	for (i = 0; i < ARRAY_SIZE(vx5b1d_reg_table); i += 2) {
+		int ret;
+		uint16_t addr = vx5b1d_reg_table[i + 0];
+		uint32_t data = vx5b1d_reg_table[i + 1];
+
+		ret = vx5b1d_reg_write32(addr, data);
+		if (ret != 0) {
+			printf(TAG ": cannot write register. (seq=%d)\n", i);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+#else
 int vx5b1d_init(int landscape,int power,int spi,int micom)
 {
 	int i;
@@ -476,11 +522,49 @@ int vx5b1d_init(int landscape,int power,int spi,int micom)
 	return 0;
 }
 
+#endif /* CONFIG_A02SD */
+
 /*******************************************************************************
  *
  * PWM control
  *
  ******************************************************************************/
+#ifdef CONFIG_A02SD
+int vx5b1d_pwm_ctrl(int enable, uint32_t freq, uint16_t h_time)
+{
+	int ret = 0;
+	uint32_t data;
+
+	ret = vx5b1d_reg_read32(0x138, &data);
+	if (ret != 0) {
+		printf(TAG ": PWM configuration failed. (read error)\n");
+		return -1;
+	}
+
+	if (enable) {
+		data &= ~0x28000;	/* GPIO: output */
+		ret += vx5b1d_reg_write32(0x138, data);
+		ret += vx5b1d_reg_write32(0x160, freq);
+		ret += vx5b1d_reg_write32(0x164, h_time);
+		ret += vx5b1d_reg_write32(0x15c, 0x05);
+		ret += vx5b1d_reg_write32(0x114, 0xc6302);
+	}
+	else {
+		data |= 0x28000;	/* GPIO: input */
+		ret += vx5b1d_reg_write32(0x138, data);
+		ret += vx5b1d_reg_write32(0x15c, 0x01);
+		ret += vx5b1d_reg_write32(0x114, 0xc6300);
+	}
+	ret += vx5b1d_reg_write32(0x154, 0);
+	ret += vx5b1d_reg_write32(0x154, 0x80000000);
+
+	if (ret != 0) {
+		printf(TAG ": PWM configuration failed. (write error)\n");
+		return -1;
+	}
+	return 0;
+}
+#else
 int vx5b1d_pwm_ctrl(int enable, uint32_t freq, uint16_t h_time)
 {
 	int ret = 0;
@@ -541,11 +625,48 @@ int vx5b1d_pwm_ctrl(int enable, uint32_t freq, uint16_t h_time)
 	return 0;
 }
 
+#endif /* CONFIG_A02SD */
+
 /*******************************************************************************
  *
  * VEE control
  *
  ******************************************************************************/
+#ifdef CONFIG_A02SD
+int vx5b1d_vee_ctrl(int enable, u16 vee)
+{
+	int ret = 0;
+	uint32_t data[2];
+
+	ret += vx5b1d_reg_read32(0x70c, &data[0]);
+	ret += vx5b1d_reg_read32(0x710, &data[1]);
+	if (ret != 0) {
+		printf(TAG ": VEE configuration failed. (write error)\n");
+		return -1;
+	}
+
+	ret += vx5b1d_reg_write32(0x154, 0);
+	ret += vx5b1d_reg_write32(0x174, 0x7f);
+	ret += vx5b1d_reg_write32(0x70c, data[0] | 0x10);
+	ret += vx5b1d_reg_write32(0x710, data[1] | 0x40);
+	ret += vx5b1d_reg_write32(0x154, 0x80000000);
+
+	ret += vx5b1d_reg_write32(0x410, 0x05e50300);
+	ret += vx5b1d_reg_write32(0x400, enable? 0x1f07:0x1f06);
+	ret += vx5b1d_reg_write16(0x402, vee);
+	ret += vx5b1d_reg_write32(0x404, 0x55550003);
+	ret += vx5b1d_reg_write32(0x154, 0);
+	ret += vx5b1d_reg_write32(0x154, 0x80000000);
+
+	/* The 2016 stock image has no power_type-dependent 0x434 write. */
+
+	if (ret != 0) {
+		printf(TAG ": VEE configuration failed. (write error)\n");
+		return -1;
+	}
+	return 0;
+}
+#else
 int vx5b1d_vee_ctrl(int enable, u16 vee)
 {
 	int ret = 0;
@@ -581,6 +702,8 @@ int vx5b1d_vee_ctrl(int enable, u16 vee)
 	}
 	return 0;
 }
+
+#endif /* CONFIG_A02SD */
 
 /*******************************************************************************
  *

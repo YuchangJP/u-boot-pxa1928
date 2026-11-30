@@ -477,7 +477,11 @@ struct mmp_disp_plat_info {
 	int (*xcvr_reset)(void);
 
 	/* init config for panel via dsi */
+#ifdef CONFIG_A02SD
+	void (*dsi_panel_config)(struct mmp_disp_info *);
+#else
 	void (*dsi_panel_config)(struct mmp_disp_info * ,int en);
+#endif
 	/* update panel */
 	void (*update_panel_info)(struct mmp_disp_plat_info *);
 	/* calculate clk */
@@ -955,7 +959,11 @@ void *mmp_disp_init(struct mmp_disp_plat_info *mi);
 void set_dsi_low_power_mode(struct mmp_disp_info *fbi);
 void dsi_cmd_array_tx(struct mmp_disp_info *fbi,
 		struct dsi_cmd_desc cmds[], int count);
+#ifdef CONFIG_A02SD
+int mmp_disp_dsi_init(struct mmp_disp_info *fbi);
+#else
 int mmp_disp_dsi_init(struct mmp_disp_info *fbi ,int en);
+#endif
 int handle_disp_rsvmem(struct mmp_disp_plat_info *mi);
 void show_debugmode_logo(struct mmp_disp_plat_info *mi, const unsigned char *picture);
 #ifdef CONFIG_PXA1U88

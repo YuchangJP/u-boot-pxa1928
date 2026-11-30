@@ -707,7 +707,11 @@ void *mmp_disp_init(struct mmp_disp_plat_info *mi)
 	if (mi->phy_type & (DSI2DPI | DSI)) {
 		di = (struct dsi_info *)mi->phy_info;
 		/* phy interface init */
+#ifdef CONFIG_A02SD
+		mmp_disp_dsi_init(fbi);
+#else
 		mmp_disp_dsi_init(fbi, 0);
+#endif
 		/* if phy_info changed, we need to update agian */
 		di = (struct dsi_info *)mi->phy_info;
 		/* phy_info maybe updated for some platform, so need to set dsi_info again */
@@ -746,7 +750,11 @@ void *mmp_disp_init(struct mmp_disp_plat_info *mi)
 
 	if (mi->phy_type & (DSI2DPI | DSI))
 		/* phy interface re-init */
+#ifdef CONFIG_A02SD
+		mmp_disp_dsi_init(fbi);
+#else
 		mmp_disp_dsi_init(fbi, 1);
+#endif
 
 	/* dump all lcd and dsi registers for debug purpose */
 #if defined(DEBUG_MMP_DISP)

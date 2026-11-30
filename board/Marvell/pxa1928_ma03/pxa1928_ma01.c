@@ -43,13 +43,18 @@
 
 #ifdef CONFIG_A02SD
 /*
- * The A02SD stock image only carries the landscape battery bitmap in its
- * .rodata; the other logos were legacy gzip-compressed BMP files
- * (log.bmp / log1.bmp / powered_by_android_portrait.bmp) loaded at run time.
- * Embedding the four large arrays used by the 2019 BR2/BS build would add
- * ~208 KB of data that the stock image does not contain.
+ * The A02SD stock image embeds exactly three landscape logos in its
+ * .rodata, in this order: the battery bitmap (23,398 B at .rodata+0,
+ * byte-identical to the 2019 tree array), the insert-AC bitmap
+ * (61,078 B; the 2019 array has the same size but a different image
+ * revision, so the stock bytes are kept in a separate header) and the
+ * gzipped powered-by-android logo (3,364 B; likewise extracted).
+ * The portrait variants and the recovery bitmap used by the 2019
+ * BR2/BS build are not present in the stock image.
  */
 #include "android_battery_landscape.h"
+#include "insert_ac_landscape_a02sd.h"
+#include "android_logo_landscape_a02sd.h"
 #else
 #include "android_logo_landscape.h"
 #include "insert_ac_landscape.h"
@@ -327,7 +332,11 @@ static struct lcd_videomode video_wxga_mode_p_spi_micom = {
 	.sync = FB_SYNC_VERT_HIGH_ACT | FB_SYNC_HOR_HIGH_ACT,
 };
 
+#ifdef CONFIG_A02SD
+static void panel_wxga_init_config(struct mmp_disp_info *fbi);
+#else
 static void panel_wxga_init_config(struct mmp_disp_info *fbi,int en);
+#endif
 static void lcd_calculate_sclk(struct mmp_disp_info *fb,
 		int dsiclk, int pathclk);
 static struct mmp_disp_plat_info mmp_mipi_lcd_info = {
@@ -439,6 +448,12 @@ static void turn_off_backlight(void)
 static void turn_on_backlight(void)
 {
 #ifdef CONFIG_VIDEO_VX5B1D
+#ifdef CONFIG_A02SD
+	/* Stock A02SD always uses the same PWM/VEE settings here and
+	 * never consults get_lcd_power(). */
+	vx5b1d_pwm_ctrl(1, 17400, 4800);
+	vx5b1d_vee_ctrl(1, 22528);
+#else
 	if(get_lcd_power())
 	{
 		vx5b1d_pwm_ctrl(1, 870, 0x0276);
@@ -449,10 +464,19 @@ static void turn_on_backlight(void)
 		vx5b1d_pwm_ctrl(1, 0x43F8, 0x10C8);
 		vx5b1d_vee_ctrl(1, 0x2C00);
 	}
+#endif /* CONFIG_A02SD */
 #endif /* CONFIG_VIDEO_VX5B1D */
 	gpio_direction_output(MA01_LCD_BACKLIGHT_ON, 1);
 }
 
+#ifdef CONFIG_A02SD
+static void panel_wxga_init_config(struct mmp_disp_info *fbi)
+{
+	vx5b1d_reset();
+	if (0 != vx5b1d_init(get_lcd_landscape(),get_lcd_power(),get_board_spi(),get_board_micom()))
+		return NULL;
+}
+#else
 static void panel_wxga_init_config(struct mmp_disp_info *fbi,int en)
 {
 	if(en) {
@@ -461,6 +485,7 @@ static void panel_wxga_init_config(struct mmp_disp_info *fbi,int en)
 			return NULL;
 	}
 }
+#endif /* CONFIG_A02SD */
 
 #define LCD_PN_SCLK			(0xd420b1a8)
 #define PIXEL_SRC_DISP1			(0x1 << 29)
@@ -795,14 +820,26 @@ static void show_logo(int type)
 	int landscape = get_lcd_landscape();
 #ifdef CONFIG_A02SD
 	/*
-	 * A02SD stock loaded the boot logos through the legacy BMP path; only the
-	 * landscape battery bitmap is embedded in the stock image.  Use it for
-	 * every logo request instead of the BR2/BS embedded logo set.
+	 * Stock A02SD selects the logo purely by type; the panel is
+	 * landscape-only, so the portrait variants are never used:
+	 * 0 = powered-by-android (gzip), 1 = battery, 2 = insert-AC.
 	 */
 	(void)landscape;
-	(void)type;
-	sprintf(cmd, "bmp display_center %p %d %d", ANDROID_BATTERY_LANDSCAPE,
-		fb_mode->xres, fb_mode->yres);
+	if(type == 0)
+	{
+		sprintf(cmd, "bmp display_center %p %d %d", POWERED_BY_ANDROID_LANDSCAPE,
+			fb_mode->xres, fb_mode->yres);
+	}
+	else if(type == 1)
+	{
+		sprintf(cmd, "bmp display_center %p %d %d", ANDROID_BATTERY_LANDSCAPE,
+			fb_mode->xres, fb_mode->yres);
+	}
+	else if(type == 2)
+	{
+		sprintf(cmd, "bmp display_center %p %d %d", INSERT_AC_LANDSCAPE,
+			fb_mode->xres, fb_mode->yres);
+	}
 #else
 	if(type == 0)
 	{
@@ -1515,6 +1552,7 @@ static int get_emmd_trigger_reason(void)
 }
 #endif
 
+#ifndef CONFIG_A02SD
 static int get_board_version(void)
 {
 	int ret,version1,version2,version3,version4,tmp;
@@ -1553,6 +1591,130 @@ static int get_board_version(void)
 	return ret;
 }
 
+#else /* CONFIG_A02SD */
+/* Stock A02SD reads only two version straps (GPIO 116/117) and drives
+ * them back to (1, 0); no revision global is set. */
+static int get_board_version(void)
+{
+	int version1, version2, ret;
+
+	gpio_direction_input(MA01_VERSION1);
+	gpio_direction_input(MA01_VERSION2);
+	version1 = gpio_get_value(MA01_VERSION1);
+	version2 = gpio_get_value(MA01_VERSION2);
+	ret = version1 + (version2 << 1);
+	printf("Board Version %d\n", ret);
+	gpio_direction_output(MA01_VERSION1, 1);
+	gpio_direction_output(MA01_VERSION2, 0);
+	return ret;
+}
+
+#endif /* CONFIG_A02SD */
+
+#ifdef CONFIG_A02SD
+/*
+ * Stock A02SD wait_battery_charge: after the first charger-type check,
+ * board version 1 (or a key press) enters a 100 ms polling loop that
+ * shows the charging logo, prints "type %d soc %d%%" every 100 polls,
+ * powers off if the charger is removed, and leaves once the SOC
+ * exceeds the guard.  The backlight is switched off after 30 polls
+ * and woken again when PMIC register 1 bit 0 is set.
+ * The stock image has this flow inlined into misc_init_r, hence
+ * always_inline here.
+ */
+static __attribute__((always_inline)) inline void wait_battery_charge_a02sd(void)
+{
+	struct pmic *p_base, *p_bat;
+	int chrg_type = 0;
+	int fastboot_local = 0;
+	int count, rounds;
+	unsigned int val = 0;
+	int reason;
+
+	printf("wait_battery_charge\n");
+	p_base = pmic_get(board_pmic_chip->base_name);
+	p_bat = pmic_get(board_pmic_chip->battery_name);
+
+	chrg_type = p_bat->chrg->chrg_type(p_bat->pbat->chrg);
+#ifdef CONFIG_CMD_FASTBOOT
+	if (tstc()) {
+		(void)getc();
+		fastboot_local = 1;
+	}
+#endif
+	if (!fastboot_local && (chrg_type <= 0)) {
+		turn_on_backlight();
+		show_logo(2);
+		mdelay(3000);
+		chrg_type = p_bat->chrg->chrg_type(p_bat->pbat->chrg);
+		if (0 == chrg_type) {
+			turn_off_backlight();
+			printf("power off\n");
+			pmic_enter_powerdown(board_pmic_chip);
+		}
+	}
+	video_clear();
+
+	if ((get_board_version() != 1) && !fastboot_local) {
+		pmic_probe(p_base);
+		p_bat->fg->fg_battery_update(p_bat->pbat->fg, p_bat);
+		if ((short)p_bat->pbat->bat->state_of_chrg
+				<= CONFIG_BATTERY_GUARD_SOC) {
+			reason = get_boot_up_reason(
+					&emmd_page->pmic_power_status);
+			if (reason != SYS_BR_CHARGE) {
+				turn_on_backlight();
+				show_logo(2);
+				mdelay(3000);
+				turn_off_backlight();
+			}
+			printf("power off\n");
+			pmic_enter_powerdown(board_pmic_chip);
+			while (1)
+				;
+		}
+		return;
+	}
+
+	turn_on_backlight();
+	show_logo(1);
+	count = 0;
+	rounds = 30;
+	pmic_probe(p_base);
+	for (;;) {
+		p_bat->fg->fg_battery_update(p_bat->pbat->fg, p_bat);
+		if ((count % 10) == 0) {
+			chrg_type = p_bat->chrg->chrg_type(
+					p_bat->pbat->chrg);
+			if ((short)p_bat->pbat->bat->state_of_chrg
+					> CONFIG_BATTERY_GUARD_SOC)
+				break;
+			if (0 == chrg_type) {
+				printf("power off\n");
+				pmic_enter_powerdown(board_pmic_chip);
+				break;
+			}
+			if (tstc() || fastboot_local) {
+				(void)getc();
+				break;
+			}
+		}
+		if ((count % 100) == 0)
+			printf("type %d soc %d%%\n", chrg_type,
+			       (short)p_bat->pbat->bat->state_of_chrg);
+		mdelay(100);
+		count++;
+		if (--rounds == 0)
+			turn_off_backlight();
+		pmic_reg_read(p_base, 1, &val);
+		if (val & 1) {
+			turn_on_backlight();
+			rounds = 30;
+		}
+	}
+}
+#endif /* CONFIG_A02SD */
+
 /*******************************************************************************
  *
  * Miscellaneous Platform-dependent Initialization
@@ -1580,6 +1742,7 @@ int misc_init_r(void)
 
 	mi = &mmp_mipi_lcd_info;
 
+#ifndef CONFIG_A02SD
 	if (!fastboot)
 	{
 		if(battery_fail)
@@ -1588,7 +1751,7 @@ int misc_init_r(void)
 		}
 
 		reason = get_boot_up_reason(&emmd_page->pmic_power_status);
-#if 1 /*ACÇ‚USBÇë}ÇµÇƒÇ‡ãNìÆÇµÇ»Ç¢ÇÊÇ§Ç…Ç∑ÇÈÇ…ÇÕÇ±Ç±ÇóLå¯Ç…*/
+#if 1 /*AC„ÇÑUSB„ÇíÊåø„Åó„Å¶„ÇÇËµ∑Âãï„Åó„Å™„ÅÑ„Çà„ÅÜ„Å´„Åô„Çã„Å´„ÅØ„Åì„Åì„ÇíÊúâÂäπ„Å´*/
 		if(reason == SYS_BR_CHARGE)
 		{
 			printf("power off\n");
@@ -1599,6 +1762,39 @@ int misc_init_r(void)
 		turn_on_backlight();
 		show_logo(0);
 	}
+#else /* CONFIG_A02SD */
+	/*
+	 * The stock image runs the whole charger flow inline at the head of
+	 * misc_init_r: wait for the battery when power_init_board flagged a
+	 * failure, then, on board version 1 only, either enter charger mode
+	 * (androidboot.mode=charger) or fall through to the normal logo.
+	 * Other board versions power off on a charger boot, as in 2019.
+	 */
+	if (!fastboot) {
+		if (battery_fail)
+			wait_battery_charge_a02sd();
+		if (get_board_version() == 1) {
+			turn_on_backlight();
+			reason = get_boot_up_reason(&emmd_page->pmic_power_status);
+			if (reason == SYS_BR_CHARGE || battery_fail) {
+				if (!battery_fail)
+					show_logo(1);
+				add_charger_cmdline();
+			} else {
+				show_logo(0);
+			}
+		} else {
+			reason = get_boot_up_reason(&emmd_page->pmic_power_status);
+			if (reason == SYS_BR_CHARGE) {
+				printf("power off\n");
+				pmic_enter_powerdown(board_pmic_chip);
+				while(1);
+			}
+			turn_on_backlight();
+			show_logo(0);
+		}
+	}
+#endif /* CONFIG_A02SD */
 
 	if (pxa_is_warm_reset())
 		setenv("bootdelay", "-1");
@@ -1866,6 +2062,7 @@ int misc_init_r(void)
 	}
 #endif /* CONFIG_A02SD */
 	
+#ifndef CONFIG_A02SD
 	strncpy(cmdline, getenv("bootargs"), COMMAND_LINE_SIZE);
 	if(get_lcd_landscape())
 		strncat(cmdline, " androidboot.hwrotation=0", COMMAND_LINE_SIZE);
@@ -1886,6 +2083,7 @@ int misc_init_r(void)
 	remove_cmdline_param(cmdline, "androidboot.revision=");
 	sprintf(cmdline + strlen(cmdline), " androidboot.revision=%d", revision);
 	setenv("bootargs", cmdline);
+#endif /* !CONFIG_A02SD */
 
 	free(cmdline);
 	return 0;
@@ -2114,6 +2312,13 @@ void board_pmic_power_fixup(struct pmic *p_power)
 	marvell88pm_set_buck_vol(p_power, 2, 1800000);
 
 	/* set ldo12 to 3.3v and enable it */
+#ifdef CONFIG_A02SD
+	/* Stock A02SD: ldo12 is fixed at 3.3v here; get_lcd_power() is
+	 * never consulted in this function and ldo8 is left untouched.
+	 * There is no buck6 setup either (see the end of this function).
+	 */
+	marvell88pm_set_ldo_vol(p_power, 12, 3300000);
+#else
 	if(get_lcd_power())
 	{
 		marvell88pm_set_ldo_vol(p_power, 12, 2500000);
@@ -2125,6 +2330,7 @@ void board_pmic_power_fixup(struct pmic *p_power)
 	}
 	/* set buck6 3.3v and enable it */
 	marvell88pm_set_buck_vol(p_power, 6, 3300000);
+#endif /* CONFIG_A02SD */
 #endif /* CONFIG_REVISION_TAG */
 #endif /* CONFIG_MMP_DISP */
 
@@ -2151,12 +2357,17 @@ void board_pmic_power_fixup(struct pmic *p_power)
 	marvell88pm_set_ldo_vol(p_power,  7, 2800000);	/* -> FCAM+2.8V, RCAM+2.8V */
 	marvell88pm_set_ldo_vol(p_power, 19, 1200000);	/* -> RCAM+1.2V */
 
+#ifndef CONFIG_A02SD
+	/* Stock A02SD ends board_pmic_power_fixup() after the ldo19
+	 * setting above: no buck6 re-set and no reg 0x50 fixup.
+	 */
 	if(get_lcd_power()) {
 		marvell88pm_set_buck_vol(p_power, 6, 3000000);
 		pmic_reg_read(p_power, 0x50, &val);
 		val |= 0x20;
 		pmic_reg_write(p_power, 0x50, val);
 	}
+#endif /* !CONFIG_A02SD */
 }
 #endif /* CONFIG_POWER_88PM860 */
 
@@ -2305,6 +2516,7 @@ printf("boot reason %d\n",reason);
 	return 0;
 }
 
+#ifndef CONFIG_A02SD
 static void wait_battery_charge(void)
 {
 	struct pmic *p_base;
@@ -2365,7 +2577,7 @@ static void wait_battery_charge(void)
 		if((short)p_bat->pbat->bat->state_of_chrg <= CONFIG_BATTERY_GUARD_SOC)
 		{
 			reason = get_boot_up_reason(&emmd_page->pmic_power_status);
-			if(reason != SYS_BR_CHARGE) /*ACÇ‚USBÇë}ÇµÇƒÇ‡ãNìÆÇµÇ»Ç¢ÇÊÇ§Ç…Ç∑ÇÈÇ…ÇÕÇ±Ç±ÇóLå¯Ç…*/
+			if(reason != SYS_BR_CHARGE) /*AC„ÇÑUSB„ÇíÊåø„Åó„Å¶„ÇÇËµ∑Âãï„Åó„Å™„ÅÑ„Çà„ÅÜ„Å´„Åô„Çã„Å´„ÅØ„Åì„Åì„ÇíÊúâÂäπ„Å´*/
 			{
 				turn_on_backlight();
 				show_logo(2);
@@ -2378,6 +2590,9 @@ static void wait_battery_charge(void)
 		}
 	}
 }
+
+#else /* CONFIG_A02SD */
+#endif /* CONFIG_A02SD */
 
 #ifdef CONFIG_CMD_NET
 int board_eth_init(bd_t *bis)
@@ -2501,7 +2716,11 @@ static int do_vx5init(cmd_tbl_t *cmdtp, int flag, int argc,
 	vx5b1d_reset();
 	vx5b1d_init(get_lcd_landscape(), get_lcd_power(),
 		    get_board_spi(), get_board_micom());
+#ifdef CONFIG_A02SD
+	mmp_disp_dsi_init(fb);
+#else
 	mmp_disp_dsi_init(fb, 1);
+#endif
 	turn_on_backlight();
 	lcd_power_en(0);
 	turn_on_backlight();

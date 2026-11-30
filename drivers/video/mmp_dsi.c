@@ -516,7 +516,9 @@ void dsi_set_dphy(struct mmp_disp_info *fbi)
 	if (!DISP_GEN4(fbi->mi->version)) {
 		reg = readl(&dsi->phy_rcomp0);
 		reg |= DPHY_BG_VREF_EN;
+#ifndef CONFIG_A02SD
 		reg |= 7 << 20;
+#endif
 		phy_timing0_reg = &dsi->phy_timing0;
 		phy_timing1_reg = &dsi->phy_timing1;
 		phy_timing2_reg = &dsi->phy_timing2;
@@ -525,7 +527,9 @@ void dsi_set_dphy(struct mmp_disp_info *fbi)
 	} else {
 		reg = readl(&dsi->phy.phy_rcomp0);
 		reg |= DPHY_BG_VREF_EN_DC4;
+#ifndef CONFIG_A02SD
 		reg |= 7 << 20;
+#endif
 
 		phy_timing0_reg = &dsi->phy.phy_timing0;
 		phy_timing1_reg = &dsi->phy.phy_timing1;
@@ -598,7 +602,11 @@ void dsi_reset(struct dsi_info *di, int hold)
 	}
 }
 
+#ifdef CONFIG_A02SD
+void dsi_set_video_panel(struct mmp_disp_info *fbi)
+#else
 void dsi_set_video_panel(struct mmp_disp_info *fbi,int en)
+#endif
 {
 	struct mmp_disp_plat_info *mi = fbi->mi;
 	struct dsi_info *di = (struct dsi_info *)mi->phy_info;
@@ -741,6 +749,14 @@ void dsi_set_video_panel(struct mmp_disp_info *fbi,int en)
 
 	DSIW(reg, &dsi->ctrl1);
 	/* DSI_CTRL_0 */
+#ifdef CONFIG_A02SD
+	reg = (di->master_mode ? 0 : DSI_CTRL_0_CFG_LCD1_SLV) |
+		 DSI_CTRL_0_CFG_LCD1_TX_EN | DSI_CTRL_0_CFG_LCD1_EN;
+	if (di->id & 2)
+		reg = reg << 1;
+	dsi_set_ctrl0(dsi, DSI_CTRL_0_CFG_LCD1_SLV, reg);
+	udelay(100000);
+#else
 	if(en) {
 		reg = (di->master_mode ? 0 : DSI_CTRL_0_CFG_LCD1_SLV) |
 			 DSI_CTRL_0_CFG_LCD1_TX_EN | DSI_CTRL_0_CFG_LCD1_EN;
@@ -751,6 +767,7 @@ void dsi_set_video_panel(struct mmp_disp_info *fbi,int en)
 	else {
 		udelay(100000);
 	}
+#endif
 }
 
 /*
@@ -919,7 +936,11 @@ static void dsi_set_dphy_ctrl1(struct dsi_info *di,
 	writel(tmp, phy_ctrl1_reg);
 }
 
+#ifdef CONFIG_A02SD
+int mmp_disp_dsi_init(struct mmp_disp_info *fbi)
+#else
 int mmp_disp_dsi_init(struct mmp_disp_info *fbi,int en)
+#endif
 {
 	struct mmp_disp_plat_info *mi = fbi->mi;
 	struct dsi_info *di = (struct dsi_info *)mi->phy_info;
@@ -961,7 +982,11 @@ int mmp_disp_dsi_init(struct mmp_disp_info *fbi,int en)
 
 	/* init panel settings via dsi */
 	if (mi->phy_type == DSI)
+#ifdef CONFIG_A02SD
+		mi->dsi_panel_config(fbi);
+#else
 		mi->dsi_panel_config(fbi, en);
+#endif
 
 	/*  reset the bridge */
 	if (mi->phy_type == DSI2DPI) {
@@ -971,7 +996,11 @@ int mmp_disp_dsi_init(struct mmp_disp_info *fbi,int en)
 			tc358765_reset();
 	}
 	/* set dsi controller */
+#ifdef CONFIG_A02SD
+	dsi_set_video_panel(fbi);
+#else
 	dsi_set_video_panel(fbi, en);
+#endif
 
 	/* set dsi to dpi conversion chip */
 	if (mi->phy_type == DSI2DPI) {
