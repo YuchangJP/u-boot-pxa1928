@@ -306,6 +306,9 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 			puts("Kernel read failed\n");
 			return 1;
 		}
+#ifdef CONFIG_BR2_SD_NOSIGCHECK
+		puts("BR2 SD nosigcheck: kernel vendor authentication skipped\n");
+#else
 #ifdef CONFIG_RSA
 			#define SUFFIX_LEN 128
 			extern int decode_hash_with_image(unsigned char *hash_128byte);
@@ -349,6 +352,7 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 #endif
 			}
 #endif
+#endif /* CONFIG_BR2_SD_NOSIGCHECK */
 	}
 
 	/* Load ramdisk */
@@ -362,6 +366,9 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 			return 1;
 		}
 
+#ifdef CONFIG_BR2_SD_NOSIGCHECK
+		puts("BR2 SD nosigcheck: ramdisk vendor authentication skipped\n");
+#else
 #ifdef CONFIG_RSA
 			#define SUFFIX_LEN 128
 			extern int decode_hash_with_image(unsigned char *hash_128byte);
@@ -405,6 +412,7 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 #endif
 			}
 #endif
+#endif /* CONFIG_BR2_SD_NOSIGCHECK */
 	}
 
 	/* Modify ramdisk command line */
