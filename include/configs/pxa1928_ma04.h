@@ -160,6 +160,7 @@
 		" crashkernel=4k@0x8140000 androidboot.lcd=WXGA user_debug=31" \
 		" earlyprintk=uart8250-32bit,0xd4018000"
 
+#define CONFIG_BR2_SD_BOOT      1 /* Dedicated BR2 SD recovery build */
 #define CONFIG_BOOTCOMMAND	"mrvlboot"
 #define CONFIG_MMC_BOOT_DEV     get_mmc_boot_dev()
 #define RAMDISK_LOADADDR        (CONFIG_TZ_HYPERVISOR_SIZE + 0x02000000)
