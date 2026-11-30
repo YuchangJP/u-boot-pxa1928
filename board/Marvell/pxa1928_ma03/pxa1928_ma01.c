@@ -2229,11 +2229,18 @@ int board_mmc_init(bd_t *bd)
 
 int get_mmc_env_dev(void)
 {
+#ifdef CONFIG_A02SD_SD_BOOT
+	return 1; /* Environment on the cloned SD user area */
+#else
 	return 0;
+#endif
 }
 
 const char * get_mmc_boot_dev(void)
 {
+#ifdef CONFIG_A02SD_SD_BOOT
+	return "mmc dev 1"; /* SD has no eMMC hardware partitions */
+#endif
 #ifdef CONFIG_A02SD
 	/* Stock A02SD reads the boot image from MMC1 on SD boot (the string
 	 * "mmc dev 1" is present in the stock binary). */
