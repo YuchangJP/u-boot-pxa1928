@@ -1084,7 +1084,8 @@ unsigned int dtb_offset(void)
 
 /* BR2 production addition (reconstructed from the production binary;
  * not present in the disclosed source): sensor-population strap.
- * Returns GPIO149 ^ GPIO148. */
+ * Returns GPIO149 ^ GPIO148. Used by handle_dtb() below and by
+ * misc_init_r() to build androidboot.revision (see there). */
 /* Stock BR2 emits a standalone GPIO149 XOR GPIO148 helper.
  * Suppress GCC's automatic inlining to preserve the original call boundary. */
 static noinline int br2_sensor_strap(void)
@@ -1800,6 +1801,21 @@ int misc_init_r(void)
 	else
 		strncat(cmdline, " androidboot.lcd=WXGA_P", COMMAND_LINE_SIZE);
 	setenv("bootargs", cmdline);
+
+	/* BR2 production addition (reconstructed from the production
+	 * binary; not present in the disclosed source): the sensor strap
+	 * also encodes the model digit of androidboot.revision. After
+	 * the lcd fixup above, stock does
+	 *     revision += 1000;
+	 *     revision += br2_sensor_strap() * 10000;
+	 * before emitting androidboot.revision=, giving 1000/1100 on
+	 * full-sensor boards (BR) and 11000/11100 on cost-cut boards
+	 * (BR2/BR2B). Without it revision stays 0/100, the
+	 * ten-thousands digit is always 0, and Android's libacm always
+	 * selects the RIGHT audio path -- so BR2/BR2B speakers, wired
+	 * to the normal path, stay silent while BR works. */
+	revision += 1000;
+	revision += br2_sensor_strap() * 10000;
 
 	strncpy(cmdline, getenv("bootargs"), COMMAND_LINE_SIZE);
 	remove_cmdline_param(cmdline, "androidboot.revision=");
