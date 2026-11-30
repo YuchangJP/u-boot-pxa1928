@@ -436,7 +436,10 @@ static void lcd_power_en(int on)
 {
 	/* TODO */
 	gpio_direction_output(MA01_LCD_POWER_ON, on?1:0);
+#ifndef CONFIG_A02SD
+	/* The stock A02SD image never drives GPIO135 (LCD_PWR_ON). */
 	gpio_direction_output(MA01_LCD_PWR_ON, on?1:0);
+#endif
 }
 
 static void turn_off_backlight(void)
@@ -472,9 +475,9 @@ static void turn_on_backlight(void)
 #ifdef CONFIG_A02SD
 static void panel_wxga_init_config(struct mmp_disp_info *fbi)
 {
-	vx5b1d_reset();
-	if (0 != vx5b1d_init(get_lcd_landscape(),get_lcd_power(),get_board_spi(),get_board_micom()))
-		return NULL;
+	/* The stock A02SD callback is empty (a single ret in the stock
+	 * image); the vx5b1d is initialised directly by lcd_init() and
+	 * do_vx5init() instead. */
 }
 #else
 static void panel_wxga_init_config(struct mmp_disp_info *fbi,int en)
@@ -587,8 +590,26 @@ static void *lcd_init(void)
 {
 	void *ret;
 	struct mmp_disp_plat_info *mi;
+#ifndef CONFIG_A02SD
 	int landscape;
+#endif
 
+#ifdef CONFIG_A02SD
+	/* Stock A02SD always uses the landscape panel info and
+	 * initialises the vx5b1d directly here, before mmp_disp_init();
+	 * a vx5b1d_init() failure aborts the display init. */
+	mi = &mmp_mipi_lcd_info;
+
+	turn_off_backlight();
+	lcd_power_en(1);
+
+	vx5b1d_reset();
+	if (0 != vx5b1d_init(0, 0, 0, 0))
+		return NULL;
+
+	ret = (void *)mmp_disp_init(mi);
+	return ret;
+#else
 	landscape = get_lcd_landscape();
 	if(landscape)
 	{
@@ -613,6 +634,7 @@ static void *lcd_init(void)
 
 //	turn_on_backlight();
 	return ret;
+#endif
 }
 
 struct mmp_disp_info *fbi;
@@ -1012,16 +1034,20 @@ int board_early_init_f(void)
 //		GPIO112_MFP112,
 
 		/*Version PIN*/
+#ifndef CONFIG_A02SD
 		(MFP_REG(0x1D8) | MFP_AF0 | MFP_PULL_HIGH), /* GPIO114_MFP114 */
 		(MFP_REG(0x1DC) | MFP_AF0 | MFP_PULL_HIGH), /* GPIO115_MFP115 */
+#endif
 		(MFP_REG(0x1E0) | MFP_AF0 | MFP_PULL_HIGH), /* GPIO116_MFP116 */
 		(MFP_REG(0x1E4) | MFP_AF0 | MFP_PULL_HIGH), /* GPIO117_MFP117 */
 
+#ifndef CONFIG_A02SD
 		/*LCD PIN*/
 		(MFP_REG(0x30C) | MFP_AF0 | MFP_PULL_HIGH), /* GPIO195_MFP195 */
 		(MFP_REG(0x310) | MFP_AF0 | MFP_PULL_HIGH), /* GPIO196_MFP196 */
 		(MFP_REG(0x314) | MFP_AF0 | MFP_PULL_HIGH), /* GPIO197_MFP197 */
 		(MFP_REG(0x218) | MFP_AF0 | MFP_DRIVE_MEDIUM), /* GPIO135_MFP135 */
+#endif
 
 		/* End of configureation */
 		MFP_EOC
@@ -1214,6 +1240,12 @@ void handle_dtb(struct fdt_header *devtree)
 	run_command(cmd, 0);
 
 #ifdef CONFIG_MMP_DISP
+#ifdef CONFIG_A02SD
+	/* Stock A02SD always reserves the framebuffer with the
+	 * landscape panel info. */
+	if (handle_disp_rsvmem(&mmp_mipi_lcd_info))
+		printf("Attention, framebuffer maybe not reserved correctly!\n");
+#else
 	if(get_lcd_landscape()) {
 		if (handle_disp_rsvmem(&mmp_mipi_lcd_info))
 			printf("Attention, framebuffer maybe not reserved correctly!\n");
@@ -1225,6 +1257,7 @@ void handle_dtb(struct fdt_header *devtree)
 	}
 	else if(handle_disp_rsvmem(&mmp_mipi_lcd_info_p))
 		printf("Attention, framebuffer maybe not reserved correctly!\n");
+#endif
 #endif /* CONFIG_MMP_DISP */
 
 	/* pass profile number */
@@ -1301,10 +1334,13 @@ void handle_dtb(struct fdt_header *devtree)
 		run_command("fdt set /soc/apb@d4000000/uart@d4018000 break-abnormal <1>", 0);
 	}
 
+#ifndef CONFIG_A02SD
+	/* The stock A02SD image never writes this property. */
 	if(get_board_spi())
 	{
 		run_command("fdt set /panel_vx5b1d vx5b1d,spi <1>", 0);
 	}
+#endif
 }
 #endif /* CONFIG_OF_LIBFDT */
 
@@ -2031,7 +2067,11 @@ int misc_init_r(void)
 		run_command("fb",0);
 	}
 
+#ifndef CONFIG_A02SD
+	/* The stock A02SD image does not clear CORE_BUSY here; the OBM
+	 * parameter page is left as the early parameter init set it up. */
 	*(u32 *)(CONFIG_CORE_BUSY_ADDR) = 0x0;
+#endif
 
 	/* get CP ddr range */
 //	parse_cp_ddr_range();
@@ -2722,7 +2762,7 @@ static int do_vx5init(cmd_tbl_t *cmdtp, int flag, int argc,
 	mmp_disp_dsi_init(fb, 1);
 #endif
 	turn_on_backlight();
-	lcd_power_en(0);
+	show_logo(0);
 	turn_on_backlight();
 	return 0;
 }

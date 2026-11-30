@@ -165,7 +165,7 @@
 #define CONFIG_SHOW_BOOT_PROGRESS
 #define CONFIG_MRVL_BOOT    1
 #define CONFIG_MISC_INIT_R	1
-#define CONFIG_BOOTDELAY	0
+#define CONFIG_BOOTDELAY	3
 
 #define CONFIG_BOOTARGS                 \
 		"initrd=0x03000000,10m rw androidboot.console=ttyS0" \

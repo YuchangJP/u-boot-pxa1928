@@ -79,7 +79,7 @@ static int get_recovery_flag(void)
 		printf("WARING: no obm parameters !!!\n");
 		params = NULL;
 	} else {
-#if 0
+#ifdef CONFIG_A02SD
 		magic_key |= (params->booting_mode == RECOVERY_MODE);
 
 		primary_valid = params->primary.validation_status;
@@ -250,6 +250,12 @@ void image_flash_notify(unsigned long load_addr)
 
 	/*load_op bit[3] flash dtb to mmc */
 	if (load_op & MV_DTB_FLASH) {
+#ifdef CONFIG_A02SD
+		/* Stock A02SD does not consult the recovery flag on SD boot. */
+		if (is_boot_from_sdcard())
+			recovery_flag = 0;
+		else
+#endif
 		recovery_flag = get_recovery_flag();
 		base_emmc_addr = recovery_flag ?
 			RECOVERYIMG_EMMC_ADDR : BOOTIMG_EMMC_ADDR;
@@ -286,6 +292,13 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 	struct andr_img_hdr *ahdr =
 		(struct andr_img_hdr *)(CONFIG_LOADADDR - 0x1000 - 0x200);
 
+#ifdef CONFIG_A02SD
+	/* Stock A02SD checks for SD boot first: the recovery flag is
+	 * suppressed and get_recovery_flag() is not consulted. */
+	if (is_boot_from_sdcard())
+		recovery_flag = 0;
+	else
+#endif
 	recovery_flag = get_recovery_flag();
 	/*
 	 * OBM doesn't load kernel and ramdisk for nontrusted boot, but it
@@ -294,6 +307,11 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 	 * Always load the kernel and ramdisk here to solve this problem,
 	 * negative impact of a little boot time.
 	 */
+#ifdef CONFIG_A02SD
+	if (is_boot_from_sdcard() == 1)
+		base_emmc_addr = BOOTIMG_EMMC_ADDR_SD;
+	else
+#endif
 	base_emmc_addr = recovery_flag ? RECOVERYIMG_EMMC_ADDR : BOOTIMG_EMMC_ADDR;
 	load_image_head(ahdr, base_emmc_addr);
 
@@ -477,6 +495,12 @@ int do_dtb(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 		return cmd_usage(cmdtp);
 
 	if (argc == 1) {
+#ifdef CONFIG_A02SD
+		/* Stock A02SD does not consult the recovery flag on SD boot. */
+		if (is_boot_from_sdcard())
+			recovery_flag = 0;
+		else
+#endif
 		recovery_flag = get_recovery_flag();
 		/* Load DTB from emmc */
 		dtb_load_addr = DTB_LOADADDR;
