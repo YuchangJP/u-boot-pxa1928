@@ -91,7 +91,11 @@ static int get_recovery_flag(void)
 			magic_key, p_recovery_reg_funcs);
 }
 
+#ifdef CONFIG_A02SD
+static int noinline is_found_bootable_sdcard(void)
+#else
 static int is_found_bootable_sdcard(void)
+#endif
 {
 	struct OBM2OSL *obm2osl = (struct OBM2OSL *)
 		(*(unsigned long *)CONFIG_OBM_PARAM_ADDR);
@@ -134,6 +138,35 @@ static int is_found_bootable_sdcard(void)
 
 	return 0;	/* false */
 }
+
+#ifdef CONFIG_A02SD
+/*
+ * Decide whether the boot image has to come from the SD card.
+ *
+ * is_found_bootable_sdcard() returns 1 when OBM itself booted from the SD
+ * card and 2 when a bootable SD card is merely inserted.  In the latter case
+ * the SD boot key has to be held.  The stock A02SD image caches the result
+ * in a static initialised to -1 (the same structure is visible at
+ * 0x9004290 in the stock binary).
+ */
+int is_boot_from_sdcard(void)
+{
+	static int ret = -1;
+
+	if (ret != -1)
+		return ret;
+
+	if (is_found_bootable_sdcard() == 1)
+		ret = 1;
+	else if ((is_found_bootable_sdcard() == 2) && sdboot_key_detect())
+		ret = 1;
+	else
+		ret = 0;
+
+	return ret;
+}
+
+#endif /* CONFIG_A02SD */
 
 __weak const char * get_mmc_boot_dev(void)
 {
@@ -285,6 +318,11 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 		sprintf(cmd, "mmc read %lx %lx %x", kernel_load_addr,
 			base_emmc_addr / 512 + kernel_offset, kernel_size);
 		run_command(cmd, 0);
+#ifdef CONFIG_A02SD
+		/* The stock A02SD image skips the signature check for SD boot,
+		 * as the image loaded from the card is not signed. */
+		if (!is_boot_from_sdcard()) {
+#endif
 #ifdef CONFIG_RSA
 			#define SUFFIX_LEN 128
 			extern int decode_hash_with_image(unsigned char *hash_128byte);
@@ -328,6 +366,9 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 #endif
 			}
 #endif
+#ifdef CONFIG_A02SD
+		}
+#endif
 	}
 
 	/* Load ramdisk */
@@ -338,6 +379,9 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 			base_emmc_addr / 512 + ramdisk_offset, ramdisk_size);
 		run_command(cmd, 0);
 
+#ifdef CONFIG_A02SD
+		if (!is_boot_from_sdcard()) {
+#endif
 #ifdef CONFIG_RSA
 			#define SUFFIX_LEN 128
 			extern int decode_hash_with_image(unsigned char *hash_128byte);
@@ -380,6 +424,9 @@ int do_mrvlboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 				return -1;
 #endif
 			}
+#endif
+#ifdef CONFIG_A02SD
+		}
 #endif
 	}
 

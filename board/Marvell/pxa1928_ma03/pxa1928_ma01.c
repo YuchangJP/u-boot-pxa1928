@@ -41,6 +41,16 @@
 #include "../common/marvell.h"
 #include "../common/logo_debugmode.h"
 
+#ifdef CONFIG_A02SD
+/*
+ * The A02SD stock image only carries the landscape battery bitmap in its
+ * .rodata; the other logos were legacy gzip-compressed BMP files
+ * (log.bmp / log1.bmp / powered_by_android_portrait.bmp) loaded at run time.
+ * Embedding the four large arrays used by the 2019 BR2/BS build would add
+ * ~208 KB of data that the stock image does not contain.
+ */
+#include "android_battery_landscape.h"
+#else
 #include "android_logo_landscape.h"
 #include "insert_ac_landscape.h"
 #include "android_battery_landscape.h"
@@ -49,6 +59,7 @@
 #include "insert_ac_portrait.h"
 #include "android_battery_portrait.h"
 #include "recovery_portrait.h"
+#endif
 #endif /* CONFIG_MMP_DISP */
 #include "../common/obm2osl.h"
 #include "../common/mrd_flag.h"
@@ -60,7 +71,10 @@ static struct pmic_chip_desc *board_pmic_chip;
 
 DECLARE_GLOBAL_DATA_PTR;
 
-//#define A02 /*A02 setting*/
+#ifdef CONFIG_A02SD
+/* A02SD uses GPIO160 for the recovery key (stock board_init drives 0xA0). */
+#define A02 /*A02 setting*/
+#endif
 
 #include "vx5b1d.h"
 #include "bq24160.h"
@@ -779,7 +793,17 @@ static void show_logo(int type)
 	struct mmp_disp_plat_info *fb = fbi->mi;
 	struct lcd_videomode *fb_mode = fb->modes;
 	int landscape = get_lcd_landscape();
-
+#ifdef CONFIG_A02SD
+	/*
+	 * A02SD stock loaded the boot logos through the legacy BMP path; only the
+	 * landscape battery bitmap is embedded in the stock image.  Use it for
+	 * every logo request instead of the BR2/BS embedded logo set.
+	 */
+	(void)landscape;
+	(void)type;
+	sprintf(cmd, "bmp display_center %p %d %d", ANDROID_BATTERY_LANDSCAPE,
+		fb_mode->xres, fb_mode->yres);
+#else
 	if(type == 0)
 	{
 		/* Show android logo */
@@ -836,6 +860,7 @@ static void show_logo(int type)
 				fb_mode->xres, fb_mode->yres);
 		}
 	}
+#endif /* CONFIG_A02SD */
 
 	run_command(cmd, 0);
 	flush_cache(g_disp_start_addr, g_disp_buf_size);
@@ -1018,7 +1043,11 @@ int board_init(void)
 	gd->bd->bi_boot_params = 0x9a00000;
 
 #ifdef CONFIG_CMD_GPIO
+#ifndef CONFIG_A02SD
+	/* The A02SD stock board_init goes straight to the key GPIOs here; the
+	 * backlight is only switched off later by lcd_init(). */
 	turn_off_backlight();
+#endif
 	gpio_direction_input(recovery_key);
 	gpio_direction_input(sdboot_key);
 #endif /* CONFIG_CMD_GPIO */
@@ -1124,6 +1153,10 @@ int recovery_key_detect(void)
 
 int sdboot_key_detect(void)
 {
+	/*
+	 * GPIO162 is active low.  The stock A02SD image has the same form
+	 * (gpio_get_value(0xa2) followed by cset eq at 0x900a5a4).
+	 */
 	return !gpio_get_value(sdboot_key);
 }
 
@@ -1810,6 +1843,28 @@ int misc_init_r(void)
 	/* put cp/msa into LPM */
 	printf("run cp_d2 to put cp/msa into LPM\n");
 	run_command("cp_d2", 0);
+
+#ifdef CONFIG_A02SD
+	/*
+	 * SD-card boot: the stock image sets androidboot.mode=sdcard and passes
+	 * a "kpp" parameter picked up from the environment.  The boot device
+	 * itself is selected by get_mmc_boot_dev() ("mmc dev 1").
+	 */
+	if (is_boot_from_sdcard()) {
+		printf("boot from SD card\n");
+		strncpy(cmdline, getenv("bootargs"), COMMAND_LINE_SIZE);
+		remove_cmdline_param(cmdline, "androidboot.mode=");
+		sprintf(cmdline + strlen(cmdline), " androidboot.mode=sdcard");
+		setenv("bootargs", cmdline);
+
+		strncpy(cmdline, getenv("bootargs"), COMMAND_LINE_SIZE);
+		remove_cmdline_param(cmdline, "kpp=");
+		if (getenv("kpp"))
+			sprintf(cmdline + strlen(cmdline), " kpp=%s",
+				getenv("kpp"));
+		setenv("bootargs", cmdline);
+	}
+#endif /* CONFIG_A02SD */
 	
 	strncpy(cmdline, getenv("bootargs"), COMMAND_LINE_SIZE);
 	if(get_lcd_landscape())
@@ -1941,6 +1996,12 @@ int get_mmc_env_dev(void)
 
 const char * get_mmc_boot_dev(void)
 {
+#ifdef CONFIG_A02SD
+	/* Stock A02SD reads the boot image from MMC1 on SD boot (the string
+	 * "mmc dev 1" is present in the stock binary). */
+	if (is_boot_from_sdcard())
+		return "mmc dev 1";
+#endif
 	return "mmc dev 0 0";
 }
 
@@ -2363,3 +2424,115 @@ int serialno_read(char* serialno)
 
 
 
+
+#ifdef CONFIG_A02SD
+/*******************************************************************************
+ *
+ * MA01 debug commands
+ *
+ * Reconstructed from the A02SD stock image (U-Boot 2014.01, 2016-05-12).
+ * The stock binary contains the command strings "MA01 debug commands",
+ * "ma01 2gbtest", "ma01 chgmode" and "vx5init"; their handlers were
+ * disassembled and rewritten here.
+ *
+ ******************************************************************************/
+
+#define MA01_2GBTEST_START	0x40000000
+#define MA01_2GBTEST_END	0x80000000
+
+static const u32 ma01_2gbtest_pattern[] = {
+	0x00000000, 0xffffffff, 0x55555555, 0xaaaaaaaa, 0x5a5a5a5a,
+	0xa5a5a5a5, 0x55aa55aa, 0xaa55aa55, 0x5555aaaa, 0xaaaa5555,
+};
+
+static int do_ma01_2gbtest(cmd_tbl_t *cmdtp, int flag, int argc,
+			   char * const argv[])
+{
+	volatile u32 *p;
+	u32 val;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(ma01_2gbtest_pattern); i++) {
+		val = ma01_2gbtest_pattern[i];
+		printf("TEST %2d: 0x%08x\n", i + 1, val);
+		for (p = (volatile u32 *)MA01_2GBTEST_START;
+		     p < (volatile u32 *)MA01_2GBTEST_END; p++) {
+			*p = val;
+			if (*p != val) {
+				printf("write: 0x%08x / read: 0x%08x\n",
+				       val, *p);
+				printf("FAILED\n");
+				return 0;
+			}
+		}
+	}
+	printf("SUCCESS\n");
+	return 0;
+}
+
+static int do_ma01_chgmode(cmd_tbl_t *cmdtp, int flag, int argc,
+			   char * const argv[])
+{
+	char *cmdline;
+
+	cmdline = malloc(COMMAND_LINE_SIZE);
+	if (!cmdline)
+		return 0;
+
+	strncpy(cmdline, getenv("bootargs"), COMMAND_LINE_SIZE);
+	remove_cmdline_param(cmdline, "androidboot.mode=");
+	sprintf(cmdline + strlen(cmdline), " androidboot.mode=charger");
+	setenv("bootargs", cmdline);
+	free(cmdline);
+	return 0;
+}
+
+extern void dsi_reset(struct dsi_info *di, int hold);
+
+static int do_vx5init(cmd_tbl_t *cmdtp, int flag, int argc,
+		      char * const argv[])
+{
+	struct mmp_disp_info *fb = fbi;
+
+	if (!fb)
+		return 1;
+
+	dsi_reset((struct dsi_info *)fb->mi->phy_info, 1);
+	vx5b1d_reset();
+	vx5b1d_init(get_lcd_landscape(), get_lcd_power(),
+		    get_board_spi(), get_board_micom());
+	mmp_disp_dsi_init(fb, 1);
+	turn_on_backlight();
+	lcd_power_en(0);
+	turn_on_backlight();
+	return 0;
+}
+
+static cmd_tbl_t ma01_sub_cmds[] = {
+	U_BOOT_CMD_MKENT(vx5init, 2, 1, do_vx5init, "", ""),
+	U_BOOT_CMD_MKENT(2gbtest, 2, 1, do_ma01_2gbtest, "", ""),
+	U_BOOT_CMD_MKENT(chgmode, 2, 1, do_ma01_chgmode, "", ""),
+};
+
+static int do_ma01(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+{
+	cmd_tbl_t *sub;
+
+	if (argc < 2)
+		return -1;
+
+	sub = find_cmd_tbl(argv[1], ma01_sub_cmds, ARRAY_SIZE(ma01_sub_cmds));
+	if (!sub)
+		return -1;
+
+	return sub->cmd(cmdtp, flag, argc - 1, &argv[1]);
+}
+
+U_BOOT_CMD(
+	ma01, 2, 1, do_ma01,
+	"MA01 debug commands",
+	"vx5init - vx5b1d init test\n"
+	"ma01 2gbtest - memory (upper 1GB) read/write test\n"
+	"ma01 chgmode - enable charger mode (androidboot.mode=charger)\n"
+);
+#endif /* CONFIG_A02SD */
