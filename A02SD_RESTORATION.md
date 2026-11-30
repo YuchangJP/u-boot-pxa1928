@@ -287,6 +287,14 @@ python3 tools/a02sd_compare.py stock.bin u-boot.bin System.map result.json
 | SD ブート（`misc_init_r` 内） | 448 B | 97.3% | 72.3% |
 | `board_init` | 480 B | 93.3% | 48.3% |
 
+### 5.6 再現性の確認
+
+- `origin/a02sd` を新規クローンし、同じツールチェーンでクリーンビルド:
+  `u-boot.bin` 469,784 B、`System.map` はローカルのクリーンビルドと完全一致。
+  バイナリ差は **2 バイトのみ**（0x562CB〜、バナー内のビルド時刻文字列）。
+- 同じブランチで `pxa1928_ma03_config` をビルド: 651,384 B、シンボル配置
+  1,167 件が復元前の ma03 と完全一致（`CONFIG_A02SD` のガードが効いていることの確認）。
+
 ---
 
 ## 6. 残る未一致箇所
